@@ -16,7 +16,7 @@
   const fresh = () => ({
     stage:"setup", planReady:false, hours:2, theme:matchMedia("(prefers-color-scheme: dark)").matches ? "dark":"light", large:false,
     ratings:Object.fromEntries(Object.keys(skillNames).map(key => [key,"unknown"])),
-    checks:[false,false,false], skipped:false, demoRead:false,
+    writingChoice:null, writingRevealed:false, campusHeard:false, campusAnswer:null, checks:[false,false,false], skipped:false, demoRead:false, listeningDeferred:false,
     quizzes:Object.fromEntries(Object.entries(sets).map(([key,set]) => [key,{i:0,answers:set.questions.map(()=>null),done:false}]))
   });
   function restore(){
@@ -26,6 +26,10 @@
       const stored=JSON.parse(current ?? localStorage.getItem("final-lap-cet4.v1"));
       if(!stored || ![2,4,6].includes(stored.hours)) return state;
       state.hours=stored.hours;
+      state.writingChoice=["A","B"].includes(stored.writingChoice)?stored.writingChoice:null;
+      state.writingRevealed=state.writingChoice!==null && stored.writingRevealed===true;
+      state.campusHeard=stored.campusHeard===true;
+      state.campusAnswer=state.campusHeard && [0,1,2,3].includes(stored.campusAnswer) ? stored.campusAnswer : null;
       state.theme=stored.theme==="dark" ? "dark":"light";
       state.large=stored.large===true;
       for(const key of Object.keys(skillNames)) if(Object.hasOwn(levels,stored.ratings?.[key])) state.ratings[key]=stored.ratings[key];
@@ -40,6 +44,7 @@
       state.skipped=stored.skipped===true && !state.quizzes.diagnostic.done;
       state.planReady=stored.planReady===true && (state.quizzes.diagnostic.done||state.skipped);
       state.demoRead=Boolean(current && stored.demoRead===true);
+      state.listeningDeferred=state.quizzes.verify.done && stored.listeningDeferred===true;
       const stage=stored.stage;
       if(["diagnostic","setup"].includes(stage)) state.stage=stage;
       else if(state.planReady){
@@ -72,6 +77,9 @@
     const rows=Array.from($("view").querySelectorAll(".plan-row"));
     setPlanOrigin({
       row:rows.indexOf(opener.closest(".plan-row")),
+      fromListeningReview:state.hours===2 && !!opener.closest(".listening-start") &&
+        opener.dataset.act==="verify" && state.quizzes.verify.done,
+      audioOpen:$("view").querySelector(".audio-start")?.open===true,
       step:$("steps").contains(opener),
       expanded:rows.flatMap((row,i)=>row.open?[i]:[]),
       top:opener.getBoundingClientRect().top,
@@ -81,10 +89,14 @@
   function restorePlanPosition(origin){
     const rows=$("view").querySelectorAll(".plan-row");
     for(const i of origin.expanded) if(rows[i]) rows[i].open=true;
+    const audioStart=$("view").querySelector(".audio-start");
+    if(audioStart && origin.audioOpen) audioStart.open=true;
     const row=rows[origin.row];
-    const opener=row?.querySelector("button") ??
+    const opener=row?.querySelector('.listening-start [data-act="verify"], .listening-start [data-act="practice"]') ?? row?.querySelector("button") ??
       (origin.step ? $("steps").lastElementChild : $("view").querySelector(".action-row .primary"));
-    if(row && row.dataset.kind!=="verify"){
+    if(origin.fromListeningReview && $("listening-note")){
+      opener.setAttribute("aria-describedby","listening-note");
+    }else if(row && row.dataset.kind!=="verify"){
       const receipt=document.createElement("small");
       receipt.className="return-receipt";
       receipt.id="reading-return-status";
@@ -99,6 +111,12 @@
   }
   function go(stage,opener){
     if(state.stage==="plan" && opener && (stage==="practice" || stage==="verify")) rememberPlan(opener);
+    if(state.stage==="verify" && stage==="plan" && planOrigin?.fromListeningReview && state.quizzes.verify.done){
+      state.listeningDeferred=true;
+    }
+    if(state.stage==="verify" && stage==="practice" && planOrigin?.fromListeningReview){
+      setPlanOrigin({...planOrigin,fromListeningReview:false});
+    }
     const returning=stage==="plan" && state.stage==="verify" && state.quizzes.verify.done && opener?.dataset.act==="plan"
       ? planOrigin : null;
     if(planOrigin && (stage==="plan" || stage==="setup" || stage==="diagnostic")) setPlanOrigin(null);
@@ -201,6 +219,16 @@
   function checklist(){
     return '<fieldset class="checks"><legend class="field-title">临考行动清单</legend>'+checkItems.map((s,i)=>'<label><input type="checkbox" data-check="'+i+'" '+(state.checks[i]?"checked":"")+'><span>'+s+'</span></label>').join("")+'</fieldset>';
   }
+  function listeningStart(){
+    const reviewed=state.quizzes.verify.done;
+    return `<div class="listening-start">
+      <details class="audio-start"><summary>我有音频和原文</summary>
+        <p>先把原文放在一边，播放自己准备的一段录音，听听这段话在讲什么。</p>
+      </details>
+      ${action("campus","没带录音？听一段校园留言","secondary")}
+      ${action(reviewed?"verify":"practice",reviewed?"手头没材料，去阅读复盘":"手头没材料，先看阅读示范","secondary")}
+    </div>`;
+  }
   function plan(){
     const sample=state.quizzes.diagnostic.done?{correct:score("diagnostic"),total:sets.diagnostic.questions.length}:null;
     const partialAttempt=state.skipped && state.quizzes.diagnostic.answers.some(answer=>answer!==null);
@@ -210,13 +238,17 @@
       const start=elapsed; elapsed+=b.minutes;
       const finished = (b.kind==="practice" && state.demoRead) || (b.kind==="verify" && state.quizzes.verify.done);
       const submitted=b.kind==="verify" && finished;
+      const firstListening=state.hours===2 && b.kind==="listening";
+      const reminder=firstListening && state.listeningDeferred
+        ? `<div class="listening-reminder"><p id="listening-note">${state.campusHeard?"校园留言已听过，这段听力还要继续练。":"先做了阅读复盘，这段听力还没练。"}</p>${action("resume-listening","找到材料后再练","text-btn")}</div>` : "";
       const label=submitted ? "阅读 · 新题已提交" : b.label+(finished?"（已完成）":"");
       const revisit = finished ? action(b.kind,"回看原文与解析","text-btn") :
         b.kind === "reading" && state.demoRead ? action("practice","回看示范","text-btn") : "";
       return `<details class="plan-row" data-kind="${b.kind}"${submitted ? ' data-submitted="true"' : ""}>
         <summary><time>${start}–${elapsed}</time><strong>${escape(label)}</strong><span>${b.minutes} 分钟</span></summary>
-        <p>${escape(b.detail)}</p>${revisit}
-      </details>`;
+        ${firstListening ? listeningStart() : `<p>${escape(b.detail)}</p>${revisit}`}
+        ${state.hours===2 && b.kind==="writing" ? action("writing-example","比较两段建议","secondary") : ""}
+      </details>${reminder}`;
     }).join("");
     const next=state.quizzes.verify.done?["next-block","查看听力安排"]:state.demoRead?["verify","继续做新题"]:["practice","先看一题怎么解"];
     return `<header class="compact-head">${eyebrow("SESSION PLAN")}<h1>今天的冲刺计划</h1></header>
@@ -282,9 +314,28 @@
     heading.tabIndex=-1;heading.focus();
   }
   $("view").addEventListener("click",e=>{
+    const audioSummary=e.target.closest(".audio-start > summary");
+    if(state.listeningDeferred && audioSummary && !audioSummary.parentElement.open) clearListeningReminder();
     const target=e.target.closest("[data-act]"); if(!target) return;
     const act=target.dataset.act, part=state.quizzes[state.stage];
+    if(act==="writing-example") return window.openWritingExample(state,save);
+    if(act==="campus"){
+      window.openCampusMessage(state,()=>{
+        save();
+        if(state.campusHeard && $("listening-note")) $("listening-note").textContent="校园留言已听过，这段听力还要继续练。";
+      });
+      return;
+    }
     if(act==="sources")return showSources();
+    if(act==="resume-listening"){
+      const audio=$("view").querySelector(".audio-start");
+      audio.closest(".plan-row").open=true;
+      audio.open=true;
+      clearListeningReminder();
+      audio.querySelector("summary").focus({preventScroll:true});
+      audio.scrollIntoView({block:"center",behavior:"instant"});
+      return;
+    }
     if(act==="start-challenge" && state.stage==="practice"){state.demoRead=true;return go("verify");}
     if(act==="next-block"){
       const row=$("view").querySelector('[data-kind="listening"]');
@@ -303,5 +354,11 @@
     }
     if(["setup","diagnostic","plan","practice","verify"].includes(act))go(act,target);
   });
+  function clearListeningReminder(){
+    state.listeningDeferred=false;
+    $("view").querySelector(".listening-reminder")?.remove();
+    $("view").querySelector('[aria-describedby="listening-note"]')?.removeAttribute("aria-describedby");
+    save();
+  }
   render();save();
 })();

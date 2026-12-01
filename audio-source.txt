@@ -1,0 +1,8 @@
+校园义卖留言 / Campus book sale
+本项目原创英文稿、题目及选项。站点分发预先合成的单声道 WAV。
+制作使用 eSpeak NG 1.52.0 的内置 en-us 英语音色，语速参数 127，离线生成 22050 Hz、16 位 PCM。未使用 MBROLA 或第三方录音。仅制作工具需要单独取得，引擎和音色库均未打包。
+eSpeak 作者 Jonathan Duddington 对普通内置音色生成的 WAV 说明可自由用于产品。项目据此随站点再分发此原创留言音频。
+作者对输出的说明 https://sourceforge.net/p/espeak/discussion/538920/thread/c6944a60/
+引擎项目 https://github.com/espeak-ng/espeak-ng
+制作工具的 Windows 分发包 https://pypi.org/project/espeakng-loader/0.2.4/
+WAV SHA-256 f997ec0ee8c78472d1e84aef7e4d48356a355716a03a1567f971748280a24d41
